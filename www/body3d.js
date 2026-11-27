@@ -18,14 +18,14 @@ const key = new THREE.DirectionalLight('#fff3e6', 2.4); key.position.set(1.2, 2.
 const rim = new THREE.DirectionalLight('#9fe8ff', 1.2); rim.position.set(-2, 2, -2.5); scene.add(rim);
 
 // She's a hologram (as on Lyra Radio and her PC hologram): her own shading becomes cyan light, with a glowing
-// edge, scanlines and a faint flicker. Light adds up on the dark screen, so dark parts of her are see-through.
+// edge, scanlines and a faint flicker. Solid, not see-through (the owner asked: "hard, not see-through").
 const U = { uTime: { value: 0 }, uCyan: { value: new THREE.Color('#3fe0ff') } };
 function hologram(mat, edges) {
-  if (edges) { mat.alphaTest = 0.35; } // eyelashes and hair edges: cut-outs
+  if (edges) mat.alphaTest = 0.35; // eyelashes and hair edges: cut-outs
   mat.side = THREE.DoubleSide;
-  mat.transparent = true;
-  mat.blending = THREE.AdditiveBlending;
-  mat.depthWrite = !edges;
+  mat.transparent = false;
+  mat.blending = THREE.NormalBlending;
+  mat.depthWrite = true;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
     sh.fragmentShader = 'uniform float uTime; uniform vec3 uCyan;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
@@ -34,10 +34,10 @@ function hologram(mat, edges) {
       float scan = 0.82 + 0.18 * sin(gl_FragCoord.y * 1.4 - uTime * 6.0);
       float band = 0.9 + 0.1 * smoothstep(0.96, 1.0, sin(gl_FragCoord.y * 0.018 - uTime * 1.3));
       float flick = 0.96 + 0.04 * sin(uTime * 37.0);
-      vec3 c = uCyan * (0.05 + 1.35 * pow(clamp(l * 1.25, 0.0, 1.5), 1.2));
+      vec3 c = uCyan * (0.14 + 1.6 * pow(clamp(l * 1.4, 0.0, 1.5), 1.1));
       c = mix(c, vec3(0.85, 1.0, 1.0), smoothstep(0.7, 1.1, l) * 0.3);
       c += uCyan * fr * 0.9;
-      gl_FragColor = vec4(c * scan * band * flick * 0.85, gl_FragColor.a);`);
+      gl_FragColor = vec4(c * scan * band * flick * 1.1,${edges ? 'gl_FragColor.a' : '1.0'});`);
   };
   mat.customProgramCacheKey = () => (edges ? 'holo-edge' : 'holo');
   mat.needsUpdate = true;

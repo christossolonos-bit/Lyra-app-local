@@ -15,7 +15,7 @@ const AppP = plug('App');
 const Speech = plug('SpeechRecognition');
 const Lyra = plug('LyraLocal');
 const $ = (id) => document.getElementById(id);
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 
 // ---------------- what she keeps (on this phone only) ----------------
 let S = {

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lyra</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- First open: she gets ready once -->
+<section class="screen" id="setup" hidden>
+  <img src="lipsync/rest.jpg" alt="Lyra" class="face small">
+  <h1>Hello, I'm Lyra</h1>
+  <p class="big" id="setupText">I need to get ready, just this once. It takes a while, so please use Wi-Fi and keep the phone plugged in.</p>
+  <div class="bar-wrap" id="setupBarWrap" hidden><div class="bar-fill" id="setupBar"></div></div>
+  <p class="mid" id="setupDetail"></p>
+  <button class="huge go" id="setupGo">Get ready</button>
+</section>
+
+<!-- Her face: the whole app -->
+<section class="screen" id="home" hidden>
+  <div class="top">
+    <span class="clock" id="clock"></span>
+    <button class="corner" id="openHelper" aria-label="Settings for family">⚙️</button>
+  </div>
+
+  <div class="stage" id="stage">
+    <div class="camera" id="camera" hidden>
+      <video id="cam" playsinline muted autoplay></video>
+      <div class="flash" id="flash"></div>
+    </div>
+    <button class="face-wrap" id="faceBtn" aria-label="Talk to Lyra">
+      <span class="ring" id="ring"></span>
+      <!-- her hologram, like on Lyra Radio: five mouth shapes, swapped as she speaks -->
+      <div class="face holo" id="face" role="img" aria-label="Lyra">
+        <img data-shape="rest" class="on" src="lipsync/rest.jpg" alt="">
+        <img data-shape="small" src="lipsync/small.jpg" alt="">
+        <img data-shape="ah" src="lipsync/ah.jpg" alt="">
+        <img data-shape="ee" src="lipsync/ee.jpg" alt="">
+        <img data-shape="oo" src="lipsync/oo.jpg" alt="">
+      </div>
+    </button>
+  </div>
+
+  <div class="words">
+    <p class="you" id="youSaid"></p>
+    <p class="her" id="herSaid"></p>
+  </div>
+
+  <div class="playing" id="playing" hidden>
+    <span id="playingText"></span>
+    <button class="btn stop" id="stopPlay">■ Stop</button>
+  </div>
+
+  <div class="cam-bar" id="camBar" hidden>
+    <button class="btn" id="camFlip">🔄 Turn</button>
+    <button class="btn go" id="camSnap">📷 Take picture</button>
+    <button class="btn stop" id="camClose">✖ Close</button>
+  </div>
+
+  <button class="huge talk" id="talk"><span id="talkIcon">🎤</span> <span id="talkText">Talk to me</span></button>
+
+  <div class="tiles">
+    <button class="tile" data-do="call">📞<span>Call</span></button>
+    <button class="tile" data-do="pills">💊<span>Reminders</span></button>
+    <button class="tile" data-do="radio">📻<span>Radio</span></button>
+    <button class="tile" data-do="look">👁️<span>Show me</span></button>
+    <button class="tile" data-do="photo">📷<span>Photo</span></button>
+    <button class="tile" data-do="story">📖<span>My story</span></button>
+  </div>
+  <form class="type" id="typeForm"><input id="typeText" placeholder="Or type here…" autocomplete="off" aria-label="Type to Lyra"><button class="btn go">Send</button></form>
+</section>
+
+<!-- My story: the life story she writes from what they tell her -->
+<section class="screen page" id="story" hidden>
+  <div class="page-top"><button class="btn" data-back>← Back</button><h2>My story</h2></div>
+  <p class="mid">Tell Lyra about your life whenever you like: say <b>"let me tell you about my life"</b>. She keeps every memory and writes them into your story.</p>
+  <div class="row-btns">
+    <button class="btn go" id="storyWrite">✍️ Write my story</button>
+    <button class="btn" id="storyRead">🔊 Read it to me</button>
+    <button class="btn" id="storyShare">📤 Send to family</button>
+  </div>
+  <div id="storyText" class="story-text"></div>
+  <h3>Memories you've told me</h3>
+  <div id="storyNotes"></div>
+</section>
+
+<!-- For family or a helper: everything here can also be done by talking to her -->
+<section class="screen page" id="helper" hidden>
+  <div class="page-top"><button class="btn" data-back>← Back</button><h2>Settings</h2></div>
+  <p class="mid">For family or a helper. Everything here can also be done by just talking to Lyra.</p>
+
+  <div class="card"><h3>Name</h3><input id="hName" placeholder="Their name"></div>
+
+  <div class="card">
+    <h3>People to call</h3>
+    <div id="hContacts"></div>
+    <form class="row" id="hContactForm"><input id="hCName" placeholder="Name, e.g. Maria"><input id="hCNum" placeholder="Number" inputmode="tel"><button class="btn go">Add</button></form>
+  </div>
+
+  <div class="card">
+    <h3>Reminders</h3>
+    <div id="hReminders"></div>
+    <form class="row wrap" id="hRemForm"><input id="hRText" placeholder="e.g. Take your blood pressure pill"><input id="hRTime" type="time" value="09:00"><label class="check"><input type="checkbox" id="hRDaily" checked> Every day</label><button class="btn go">Add</button></form>
+  </div>
+
+  <div class="card">
+    <h3>Town (for the weather)</h3>
+    <p class="mid" id="hPlace"></p>
+    <form class="row" id="hPlaceForm"><input id="hPlaceText" placeholder="Town"><button class="btn go">Find</button></form>
+    <div id="hPlaceResults"></div>
+  </div>
+
+  <div class="card">
+    <h3>Her voice</h3>
+    <p class="mid" id="hVoiceNow"></p>
+    <div class="row wrap" id="hVoices"></div>
+    <div class="row wrap"><button class="btn" id="hVoiceSwitch"></button></div>
+    <label class="mid">How fast she speaks <input type="range" id="hSpeed" min="0.7" max="1.2" step="0.05"></label>
+  </div>
+
+  <div class="card">
+    <h3>Floating face</h3>
+    <p class="mid">When you leave Lyra, her face stays as a small bubble on top of other apps. Tap it to come straight back. Drag it to move it.</p>
+    <div class="row wrap"><button class="btn" id="hBubble"></button></div>
+  </div>
+
+  <div class="card">
+    <h3>Text size</h3>
+    <div class="row"><button class="btn" id="hSmaller">A−</button><button class="btn" id="hBigger">A+</button></div>
+  </div>
+
+  <div class="card">
+    <h3>What she remembers</h3>
+    <div id="hMemories"></div>
+  </div>
+
+  <div class="card">
+    <h3>About</h3>
+    <p class="mid" id="hAbout"></p>
+    <h3>Problem report</h3>
+    <p class="mid">If Lyra closed by herself, copy this and send it to whoever helps with the app.</p>
+    <pre class="report" id="hProblems"></pre>
+    <div class="row"><button class="btn" id="hCopyProblems">📋 Copy</button><button class="btn" id="hClearProblems">Clear</button></div>
+  </div>
+</section>
+
+<div class="toast" id="toast"></div>
+<audio id="radio"></audio>
+<script src="capacitor-core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

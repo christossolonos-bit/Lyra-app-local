@@ -1,0 +1,9 @@
+{
+  "appId": "com.lyra.local",
+  "appName": "Lyra",
+  "webDir": "www",
+  "android": { "allowMixedContent": true },
+  "plugins": {
+    "LocalNotifications": { "iconColor": "#3FE0FF" }
+  }
+}

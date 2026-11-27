@@ -9,3 +9,4 @@ android/local.properties
 android/app/libs/*.aar
 www/models/
 android/app/mind-assets/
+__pycache__/

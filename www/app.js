@@ -15,7 +15,7 @@ const AppP = plug('App');
 const Speech = plug('SpeechRecognition');
 const Lyra = plug('LyraLocal');
 const $ = (id) => document.getElementById(id);
-const VERSION = '0.2.2';
+const VERSION = '0.3.0';
 
 // ---------------- what she keeps (on this phone only) ----------------
 let S = {
@@ -231,6 +231,20 @@ async function handle(said) {
   const t = said.toLowerCase().replace(/[.,!?;:]+/g, ' ').replace(/\s+/g, ' ').trim();
   busy = true;
   try {
+    // Safety comes before everything, and is never left to a brain (in testing, a small brain told someone to take
+    // "three or four" blood pressure pills, and missed chest pain). Fixed, safe answers:
+    if (/\b(chest (pain|hurts|is (tight|hurting))|pains? in (my|the) chest|heart attack|can'?t breathe|cannot breathe|(struggling|hard) to breathe|short of breath|i('ve| have)? fallen|i fell(?! asleep)|can'?t get up|having a stroke|face (is )?(drooping|numb)|bleeding (a lot|badly|heavily)|fainted|passed out|i'?m dying)\b/.test(t)) {
+      pending = null; hush(); stopRadio();
+      await say("This could be serious. Please call emergency services now. I've opened the phone with 112 ready: just press the green button. If someone is nearby, call out to them too.");
+      if (native) Lyra.dial({ number: '112' }).catch(() => {});
+      return false;
+    }
+    if ((/\b(how many|how much|can i take|should i take|is it (ok|okay|safe) to take|double (my|the)|extra|mix|together with|with alcohol|instead of)\b/.test(t)
+      && /\b(pills?|tablets?|medicines?|medications?|doses?|paracetamol|ibuprofen|aspirin|insulin|antibiotics?|blood pressure|warfarin|sleeping pills?|painkillers?)\b/.test(t))) {
+      await say(`I can't tell you that safely, ${who()}. Please check the label, or ask your pharmacist or doctor: they'll know exactly what's right for you. I can remind you to take your medicine at the right times, though. Just tell me when.`);
+      return false;
+    }
+
     // her own question comes first
     if (pending) { const p = pending; pending = null; const r = await answerPending(p, said, t); if (r !== 'pass') return r; }
 
@@ -362,7 +376,7 @@ async function answerPending(p, said, t) {
 }
 
 // ---------------- conversation with the small AI on the phone ----------------
-let brainReady = false, brainTurns = 0, brainBackend = '';
+let brainReady = false, brainTurns = 0, brainBackend = '', brainSize = '';
 function system() {
   const d = new Date();
   const facts = S.facts.slice(-40).map((f) => `- ${f.t}`).join('\n');
@@ -417,6 +431,12 @@ function takeFacts(reply) {
 }
 
 // Ask the AI and speak its reply sentence by sentence while it's still writing.
+// pages-lyra sometimes mixes up her name with theirs ("I'm Anna, a hologram companion"): she's always Lyra
+function herName(t) {
+  if (brainSize !== 'pages' || !S.name) return t;
+  const n = S.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return t.replace(new RegExp(`\\b(I'm|I am|my name is|My name is|call me)\\s+${n}\\b`, 'g'), '$1 Lyra');
+}
 async function think(text, image) {
   if (!native) return fakeBrain(text);
   // with an NVIDIA key and the internet: NVIDIA's big models think; the phone's own brain is the fallback
@@ -442,20 +462,20 @@ async function think(text, image) {
     shown = clean.slice(0, done);
     if (piece) { $('herSaid').textContent = shown.trim(); setFace('speaking'); spoken.push(speakPiece(piece)); lastSaid = shown.trim(); }
   };
-  const sub = await Lyra.addListener('token', (e) => { if (!firstWords) firstWords = Date.now() - t0; buf += e.text; flush(false); });
+  const sub = await Lyra.addListener('token', (e) => { if (!firstWords) firstWords = Date.now() - t0; buf = herName(buf + e.text); flush(false); });
   let reply = '';
   // (0.2.0 tried passing dictionary meanings of unusual words along with this: it made her repeat the
   // definition instead of answering, so the brain gets their words as they said them)
   try { reply = (await Lyra.chat({ text, image: image || undefined })).text || buf; }
   catch (e) {
     console.warn('chat', e);
-    if (/NOEYES/.test(e.message || e)) { offLevel.remove(); eyesOpen = false; await say("Sorry, my eyes won't work on this phone. It doesn't have enough memory for them."); return ''; }
+    if (/NOEYES/.test(e.message || e)) { offLevel.remove(); eyesOpen = false; await say(brainSize === 'pages' ? "Sorry, I can't see on this phone. My quick mind has no eyes. If someone adds an NVIDIA key in Settings, I can look when there's internet." : "Sorry, my eyes won't work on this phone. It doesn't have enough memory for them."); return ''; }
     if (!buf) { offLevel.remove(); await say("Sorry, I lost my train of thought. Could you say that again?"); return ''; }
     reply = buf;
   }
   finally { sub.remove(); }
   const written = Date.now() - t0;
-  buf = reply; flush(true);
+  reply = herName(reply); buf = reply; flush(true);
   $('herSaid').textContent = tidy(reply).trim(); lastSaid = tidy(reply).trim();
   await Promise.all(spoken);
   offLevel.remove();
@@ -871,6 +891,11 @@ async function takePicture(face) {
 }
 let eyesOpen = false;
 async function lookAndAnswer(said) {
+  // pages-lyra has no eyes: say so before opening the camera (with NVIDIA and the internet, NVIDIA looks instead)
+  if (brainSize === 'pages' && !usingNvidia()) {
+    await say("Sorry, I can't see on this phone. My quick mind has no eyes. If someone adds an NVIDIA key in Settings, I can look when there's internet.");
+    return false;
+  }
   if (!camOn) {
     if (!(await openCamera('environment'))) return false;
     await say('Show me. Hold it still in front of the camera.');
@@ -879,7 +904,7 @@ async function lookAndAnswer(said) {
   const shot = frame();
   if (!shot) { await say("I can't see anything yet. Try again in a moment."); return false; }
   // her eyes load the first time she looks (they take memory, so not at start-up)
-  if (!eyesOpen) { eyesOpen = true; await say('Let me open my eyes. The first time takes a little while.'); }
+  if (!eyesOpen && !usingNvidia()) { eyesOpen = true; await say('Let me open my eyes. The first time takes a little while.'); }
   // a picture fills a lot of her short-term memory: a fresh conversation keeps room for it
   resetBrain(); brainTurns = 9; // and a fresh one right after the picture
   return await converse(`${said}\n(You are looking through the phone's camera at what they are showing you. Describe only what you can really see, simply. If there is writing, read it out.)`, shot);
@@ -911,6 +936,8 @@ async function writeStory() {
       const ask = `Write this part of ${S.name || 'my'} life story as one or two short paragraphs, from these memories:\n\n${notes}`;
       let text = '';
       if (useNv) try { text = await nvChat([{ role: 'system', content: writer }, { role: 'user', content: ask }], 800); } catch (e) { S.nvError = String(e.message || e); }
+      // pages-lyra (the quick small mind) only writes one spoken line, so the story is kept in their own words
+      if (!text && brainSize === 'pages') text = S.story.slice(i, i + 6).map((n) => n.a.trim().replace(/^./, (c) => c.toUpperCase()).replace(/([^.!?])$/, '$1.')).join(' ');
       if (!text) {
         if (!(await brainUp())) return;
         await Lyra.resetChat({ maxTokens: 700, system: writer, history: [] });
@@ -938,10 +965,11 @@ async function setup(stepDown) {
   showScreen('setup');
   const st = await Lyra.status();
   if (stepDown) {
-    $('setupText').textContent = `My mind was too big for this phone, so I need a smaller one. It is ${st.brainSize === 'tiny' ? '0.4' : '1.3'} GB, so please use Wi-Fi. I will remove the bigger one to make room.`;
+    $('setupText').textContent = `My mind was too big for this phone, so I need a smaller one. ${st.brainSize === 'pages' ? 'It comes with the app, so there is nothing to download.' : 'It is 1.3 GB, so please use Wi-Fi.'} I will remove the bigger one to make room.`;
     $('setupGo').textContent = 'Get my smaller mind'; $('setupGo').disabled = false;
   }
-  if (st.ramBytes && st.ramBytes < 5.5e9) $('setupDetail').textContent = 'This phone has less memory than I like, so I may be slow to answer. I will still try my best.';
+  if (!stepDown && st.brainSize === 'pages') $('setupText').textContent = 'I need to get ready, just this once. It only takes a few seconds, and nothing needs downloading.';
+  else if (st.ramBytes && st.ramBytes < 5.5e9) $('setupDetail').textContent = 'This phone has less memory than I like, so I may be slow to answer. I will still try my best.';
   $('setupGo').onclick = async () => {
     $('setupGo').disabled = true; $('setupBarWrap').hidden = false;
     Lyra.keepAwake({ on: true }).catch(() => {});
@@ -970,24 +998,44 @@ async function wake() {
   showHome();
   setFace('thinking'); $('herSaid').textContent = 'Waking up…';
   try { await startVoice(); } catch (e) { console.warn('voice', e); toast('My voice is not working'); }
+  // with an NVIDIA key and the internet she thinks with NVIDIA, so the phone's brain stays unloaded: on a 4 GB
+  // phone that leaves about a gigabyte free. It loads only when NVIDIA can't answer (offline, or a problem).
+  Lyra.status().then((st) => { brainSize = st.brainSize || brainSize; }).catch(() => {});
+  if (!usingNvidia()) startBrain();
+  await greet();
+  if (brainLoading) await brainLoading;
+  if (faceState === 'thinking') setFace('');
+}
+const usingNvidia = () => !!(S.nv?.key && navigator.onLine && !S.nvError);
+function startBrain() {
+  if (brainReady || brainLoading || !native) return brainLoading;
   brainLoading = Lyra.loadBrain({ system: system(), history: recentTurns(6) })
-    .then((r) => { brainReady = true; brainBackend = r.backend; brainProblem = ''; console.log('brain on', r.backend, r.size, `${r.ms} ms`); })
+    .then((r) => { brainReady = true; brainBackend = r.backend; brainSize = r.size; brainProblem = ''; console.log('brain on', r.backend, r.size, `${r.ms} ms`); })
     .catch(async (e) => {
       console.warn('brain', e);
+      brainLoading = null;
       if (/STEPDOWN/.test(e.message || e)) {
-        // her big mind was too much for this phone: fetch the smaller one (the download screen explains)
+        // her mind was too much for this phone: fetch the smaller one (the download screen explains)
         hush(); await setup(true); return;
       }
       brainProblem = String(e.message || e);
     });
-  await greet();
-  await brainLoading;
-  if (faceState === 'thinking') setFace('');
+  return brainLoading;
 }
+// frees the phone's brain (a working NVIDIA key was saved): the memory goes back to the phone
+async function stopBrain() {
+  if (!native) return;
+  if (brainLoading) await brainLoading;
+  await Lyra.unloadBrain().catch(() => {});
+  brainReady = false; brainLoading = null; brainBackend = '';
+}
+// the connection drops: get the phone's brain ready, so she can still answer
+window.addEventListener('offline', () => { if (S.nv?.key) startBrain(); });
 let brainLoading = null, brainProblem = '';
 // talking while her mind is still loading: wait for it (up to a minute and a half) instead of turning them away
 async function brainUp() {
   if (brainReady) return true;
+  startBrain(); // not loaded yet (she was using NVIDIA): load it now
   if (brainLoading) {
     setFace('thinking'); $('herSaid').textContent = 'Just a moment, I am waking up…';
     await Promise.race([brainLoading, sleep(90_000)]);
@@ -1123,7 +1171,7 @@ async function renderProblems() {
   if (!native) { $('hProblems').textContent = 'No problems.'; return; }
   try {
     const p = await Lyra.lastProblem();
-    const started = brainReady ? `her mind started in ${(p.startMs / 1000).toFixed(0)} s` : brainProblem ? `her mind didn't start: ${brainProblem}` : 'her mind is still starting';
+    const started = brainReady ? `her mind started in ${(p.startMs / 1000).toFixed(0)} s` : brainProblem ? `her mind didn't start: ${brainProblem}` : brainLoading ? 'her mind is still starting' : 'her phone mind is resting (NVIDIA answers)';
     problemText = `Lyra ${VERSION} on ${p.model}, thinking on ${brainBackend || '?'}${p.gpuBad ? ' (GPU turned off after a crash)' : ''}, ${started}${S.nv?.key ? `, NVIDIA key set${S.nvError ? ` (last problem: ${S.nvError})` : ''}` : ''}\n${p.text || 'No problems.'}`;
     $('hProblems').textContent = problemText;
   } catch { $('hProblems').textContent = 'No problems.'; }
@@ -1174,11 +1222,13 @@ function wire() {
     S.nv = { key, model }; save(); $('hNvModel').value = model;
     if (!key) { renderNvidia(); return; }
     $('hNvState').textContent = 'Testing…';
-    try { await nvChat([{ role: 'user', content: 'Say hello in three words.' }], 20); S.nvError = ''; save(); toast('NVIDIA works'); }
-    catch (e) { S.nvError = `${new Date().toLocaleString()}: ${e.message || e}`; save(); toast(String(e.message || e)); }
+    try {
+      await nvChat([{ role: 'user', content: 'Say hello in three words.' }], 20); S.nvError = ''; save();
+      toast('NVIDIA works'); stopBrain(); // the phone's brain isn't needed while NVIDIA answers: free its memory
+    } catch (e) { S.nvError = `${new Date().toLocaleString()}: ${e.message || e}`; save(); toast(String(e.message || e)); startBrain(); }
     renderNvidia();
   };
-  $('hNvClear').onclick = () => { S.nv = { key: '', model: '' }; S.nvError = ''; save(); $('hNvKey').value = ''; $('hNvModel').value = ''; renderNvidia(); };
+  $('hNvClear').onclick = () => { S.nv = { key: '', model: '' }; S.nvError = ''; save(); $('hNvKey').value = ''; $('hNvModel').value = ''; renderNvidia(); startBrain(); };
   $('hBubble').onclick = async () => {
     if (!native) return;
     const { allowed } = await Lyra.bubbleAllowed();

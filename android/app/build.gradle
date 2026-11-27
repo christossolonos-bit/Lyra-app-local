@@ -6,14 +6,28 @@ android {
     compileOptions { sourceCompatibility JavaVersion.VERSION_21; targetCompatibility JavaVersion.VERSION_21 }
     kotlinOptions { jvmTarget = "21" }
     packagingOptions { jniLibs { useLegacyPackaging = true } }
+    // pages-lyra (her quick small mind) runs through llama.cpp, built here for phones (arm64) and the emulator (x86_64)
+    ndkVersion = "29.0.13113456"
+    externalNativeBuild { cmake { path "src/main/cpp/CMakeLists.txt"; version "3.31.6" } }
+    // her trained model is packed in from mind-assets/ (kept out of git: it was trained on private chats)
+    sourceSets { main { assets.srcDirs += ['mind-assets'] } }
+    androidResources { noCompress += ['gguf'] }
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.lyra.local"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 9
-        versionName "0.2.2"
+        versionCode 11
+        versionName "0.3.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        externalNativeBuild {
+            cmake {
+                arguments "-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared"
+                // a llama.cpp source folder on this PC saves fetching it (-PllamaSrc=D:/path/to/llama.cpp)
+                if (project.hasProperty('llamaSrc')) arguments "-DLLAMA_SRC=" + project.property('llamaSrc')
+            }
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61

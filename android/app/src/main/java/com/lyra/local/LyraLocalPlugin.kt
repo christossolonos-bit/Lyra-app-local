@@ -64,10 +64,17 @@ class LyraLocalPlugin : Plugin() {
             "small" to Pair("https://huggingface.co/litert-community/LFM2.5-VL-1.6B/resolve/main/LFM2.5-VL-1.6B_int4_fixB.litertlm", "LFM2.5-VL-1.6B_int4_fixB.litertlm"),
             //  tiny:  LFM2.5-VL-450M (0.4 GB), for when the small one won't fit (0.1.5: a 3.8 GB Galaxy A15). Still sees.
             "tiny" to Pair("https://huggingface.co/litert-community/LFM2.5-VL-450M/resolve/main/LFM2.5-VL-450M_int4_fixB.litertlm", "LFM2.5-VL-450M_int4_fixB.litertlm"),
+            //  pages: pages-lyra (0.3 GB), a friend's Pythia 410M trained to talk like Lyra (0.3.0). Quick on a 4 GB
+            //         phone, but no eyes. It comes inside the app, so nothing to download.
+            "pages" to Pair("asset:brain/pages-lyra.gguf", "pages-lyra.gguf"),
         )
         // 0.1.5: an 8 GB phone (Galaxy A15) couldn't hold Gemma beside Android itself, so big needs a 12 GB phone
         const val BIG_RAM = 11_000_000_000L
-        val SMALLER = mapOf("big" to "small", "small" to "tiny")
+        // 0.2.2: a 3.8 GB Galaxy A15 ran out of memory with the small mind and took a minute a reply with the tiny one
+        const val SMALL_RAM = 6_000_000_000L
+        // (the tiny 450M loops, so it's no longer a step: pages-lyra replaces it)
+        val SMALLER = mapOf("big" to "small", "small" to "pages")
+        fun sizeFor(ram: Long) = if (ram >= BIG_RAM) "big" else if (ram >= SMALL_RAM) "small" else "pages"
         // Kokoro v1.0: sherpa-onnx 2.x reads words through a lexicon, which the older en-v0_19 package doesn't have
         const val VOICE_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2"
         const val VOICE_DIR = "kokoro-int8-multi-lang-v1_0"
@@ -80,6 +87,7 @@ class LyraLocalPlugin : Plugin() {
 
     private var engine: Engine? = null
     private var conversation: Conversation? = null
+    private var pages: LlamaBrain? = null
     private var backendName = ""
     private var tts: OfflineTts? = null
 
@@ -104,7 +112,7 @@ class LyraLocalPlugin : Plugin() {
             val last = am.getHistoricalProcessExitReasons(context.packageName, 0, 1).firstOrNull()
             if (last != null && last.reason == android.app.ApplicationExitInfo.REASON_LOW_MEMORY && last.timestamp > flags.getLong("oomSeen", 0)) {
                 flags.edit().putLong("oomSeen", last.timestamp).commit()
-                val now = flags.getString("brainSize", null) ?: if (ramBytes() >= BIG_RAM) "big" else "small"
+                val now = flags.getString("brainSize", null) ?: sizeFor(ramBytes())
                 val down = SMALLER[now]
                 if (down != null) {
                     flags.edit().putString("brainSize", down).commit()
@@ -115,6 +123,13 @@ class LyraLocalPlugin : Plugin() {
         if (flags.getString("brainSize", "") == "big" && ramBytes() < BIG_RAM) {
             flags.edit().putString("brainSize", "small").commit()
             note("This phone has ${"%.1f".format(ramBytes() / 1e9)} GB of memory, so she uses the smaller mind.")
+        }
+        // 0.3.0: the tiny mind is retired; pages-lyra takes its place (and a 4 GB phone on the small one moves too)
+        val was = flags.getString("brainSize", "")
+        if (was == "tiny" || (was == "small" && ramBytes() < SMALL_RAM)) {
+            flags.edit().putString("brainSize", "pages").commit()
+            File(dir(), BRAINS[was]!!.second).delete()
+            note("She now uses pages-lyra, her quick small mind, on this ${"%.1f".format(ramBytes() / 1e9)} GB phone.")
         }
         if (flags.getBoolean("voiceMaking", false)) { mark("voiceMaking", false); note("The app closed while her voice was speaking (the crash was in the voice).") }
         val before = Thread.getDefaultUncaughtExceptionHandler()
@@ -162,13 +177,13 @@ class LyraLocalPlugin : Plugin() {
     // big or small: set once from the phone's memory, and stepped down for good after an out-of-memory close
     // The tiny 450M mind is only a last resort (0.2.0 test: it loops and loses track of who's who in a conversation),
     // so a 4 GB phone starts on the small one, which ran fine on a 4 GB emulator (1.3 GB in use)
-    private fun brainSize(): String = flags.getString("brainSize", null) ?: (if (ramBytes() >= BIG_RAM) "big" else "small").also {
+    private fun brainSize(): String = flags.getString("brainSize", null) ?: sizeFor(ramBytes()).also {
         flags.edit().putString("brainSize", it).commit()
     }
     private fun brainFile() = File(dir(), BRAINS[brainSize()]!!.second)
     private fun voiceDir() = File(dir(), VOICE_DIR)
     private fun voiceReady() = File(voiceDir(), "model.int8.onnx").exists() && File(voiceDir(), "voices.bin").exists() && File(voiceDir(), "lexicon-gb-en.txt").exists()
-    private fun brainReady() = brainFile().exists() && brainFile().length() > 300_000_000L
+    private fun brainReady() = brainFile().exists() && brainFile().length() > 200_000_000L
 
     // ---------------- what's on the phone ----------------
     @PluginMethod
@@ -178,7 +193,7 @@ class LyraLocalPlugin : Plugin() {
         val res = JSObject()
         res.put("brainDownloaded", brainReady())
         res.put("voiceDownloaded", voiceReady())
-        res.put("brainLoaded", conversation != null)
+        res.put("brainLoaded", conversation != null || pages != null)
         res.put("voiceLoaded", tts != null)
         res.put("backend", backendName)
         res.put("brainSize", brainSize())
@@ -197,7 +212,9 @@ class LyraLocalPlugin : Plugin() {
                 if (what == "brain") {
                     if (!brainReady()) {
                         for ((size, b) in BRAINS) if (size != brainSize()) { File(dir(), b.second).delete(); File(dir(), b.second + ".part").delete() }
-                        fetch(BRAINS[brainSize()]!!.first, brainFile(), what)
+                        val from = BRAINS[brainSize()]!!.first
+                        if (from.startsWith("asset:")) unpackAsset(from.removePrefix("asset:"), brainFile(), what)
+                        else fetch(from, brainFile(), what)
                     }
                 } else {
                     if (!voiceReady()) {
@@ -271,6 +288,25 @@ class LyraLocalPlugin : Plugin() {
         }
     }
 
+    // a mind that comes inside the app: copied out once, so it can be read straight from a file
+    private fun unpackAsset(name: String, out: File, what: String) {
+        val part = File(out.path + ".part")
+        val total = try { context.assets.openFd(name).use { it.length } } catch (_: Exception) { 0L }
+        if (total > 0 && StatFs(dir().path).availableBytes < total + 100_000_000L) throw Exception("NOSPACE:" + (total + 100_000_000L))
+        context.assets.open(name).use { inp ->
+            FileOutputStream(part).use { o ->
+                val buf = ByteArray(1 shl 16); var n: Int; var done = 0L; var last = 0L
+                while (inp.read(buf).also { n = it } > 0) {
+                    o.write(buf, 0, n); done += n
+                    val now = System.currentTimeMillis()
+                    if (now - last > 300) { progress(what, "downloading", done, total); last = now }
+                }
+            }
+        }
+        if (out.exists()) out.delete()
+        if (!part.renameTo(out)) throw Exception("Couldn't save her mind")
+    }
+
     private fun untar(tar: File, into: File) {
         TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(tar.inputStream(), 1 shl 16))).use { t ->
             val root = into.canonicalPath
@@ -291,8 +327,16 @@ class LyraLocalPlugin : Plugin() {
         brainPool.execute {
             try {
                 val started = System.currentTimeMillis()
+                if (brainSize() == "pages") {
+                    if (!brainReady()) throw IllegalStateException("Her brain isn't downloaded yet")
+                    if (pages == null) pages = LlamaBrain.open(brainFile().path, 4)
+                    backendName = "cpu"
+                    pagesHistory(call.getArray("history"))
+                    pages?.warm()
+                } else {
                 if (engine == null) startEngine(false)
                 newConversation(call.getString("system", "")!!, call.getArray("history"), call.getInt("maxTokens", 220)!!)
+                }
                 val ms = System.currentTimeMillis() - started
                 // her mind works: a bigger one left over from before is only taking up room
                 for ((size, b) in BRAINS) if (size != brainSize()) { File(dir(), b.second).delete(); File(dir(), b.second + ".part").delete() }
@@ -344,11 +388,28 @@ class LyraLocalPlugin : Plugin() {
         newConversation(lastSystem, lastHistory, lastMax)
     }
 
+    // Frees her brain (0.2.3: while NVIDIA answers, a 4 GB phone gets about a gigabyte back). loadBrain starts it again.
+    @PluginMethod
+    fun unloadBrain(call: PluginCall) {
+        brainPool.execute {
+            try { conversation?.close() } catch (_: Throwable) { }
+            try { engine?.close() } catch (_: Throwable) { }
+            try { pages?.close() } catch (_: Throwable) { }
+            conversation = null; engine = null; pages = null; backendName = ""; engineSees = false
+            System.gc()
+            call.resolve()
+        }
+    }
+
     // A fresh conversation: her instructions plus the last few turns, so she remembers what was just said.
     @PluginMethod
     fun resetChat(call: PluginCall) {
         brainPool.execute {
-            try { newConversation(call.getString("system", "")!!, call.getArray("history"), call.getInt("maxTokens", 220)!!); call.resolve() }
+            try {
+                if (pages != null) { pagesHistory(call.getArray("history")); pages?.warm() }
+                else newConversation(call.getString("system", "")!!, call.getArray("history"), call.getInt("maxTokens", 220)!!)
+                call.resolve()
+            }
             catch (e: Throwable) { call.reject(e.message ?: "reset failed") }
         }
     }
@@ -376,6 +437,17 @@ class LyraLocalPlugin : Plugin() {
         ))
     }
 
+    // pages-lyra has no instructions to read: she only needs the last few lines of the conversation
+    private fun pagesHistory(history: com.getcapacitor.JSArray?) {
+        val p = pages ?: return
+        p.turns.clear()
+        if (history != null) for (i in 0 until history.length()) {
+            val h = history.getJSONObject(i)
+            val t = h.optString("text")
+            if (t.isNotBlank()) p.turns.add((h.optString("role") == "her") to t)
+        }
+    }
+
     private fun textOf(m: Message): String =
         m.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
 
@@ -385,6 +457,15 @@ class LyraLocalPlugin : Plugin() {
         val text = call.getString("text", "")!!
         val image = call.getString("image")
         brainPool.execute {
+            val small = pages
+            if (small != null) {
+                if (!image.isNullOrEmpty()) { call.reject("NOEYES"); return@execute }
+                try {
+                    val r = small.say(text, 90) { piece -> val o = JSObject(); o.put("text", piece); notifyListeners("token", o) }
+                    val o = JSObject(); o.put("text", r); call.resolve(o)
+                } catch (e: Throwable) { call.reject(e.message ?: "she lost her train of thought") }
+                return@execute
+            }
             if (!image.isNullOrEmpty() && !engineSees && engine != null) {
                 // the first time she's asked to look: start her again with her eyes
                 try { restartEngine(true) }

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lyra</title>
 <link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "./lib/three.module.min.js" } }</script>
 </head>
 <body>
 
@@ -40,6 +41,8 @@
         <img data-shape="ee" src="lipsync/ee.jpg" alt="">
         <img data-shape="oo" src="lipsync/oo.jpg" alt="">
       </div>
+      <!-- or all of her in 3D (Settings → Her look) -->
+      <div class="body3d" id="body3d" hidden><span class="body-note">Lyra is arriving…</span></div>
     </button>
   </div>
 
@@ -59,6 +62,7 @@
     <button class="btn stop" id="camClose">✖ Close</button>
   </div>
 
+  <p class="tap-hint" id="tapHint">Tap Lyra to talk to her</p>
   <button class="huge talk" id="talk"><span id="talkIcon">🎤</span> <span id="talkText">Talk to me</span></button>
 
   <div class="tiles">
@@ -118,6 +122,28 @@
     <div class="row wrap" id="hVoices"></div>
     <div class="row wrap"><button class="btn" id="hVoiceSwitch"></button></div>
     <label class="mid">How fast she speaks <input type="range" id="hSpeed" min="0.7" max="1.2" step="0.05"></label>
+  </div>
+
+  <div class="card">
+    <h3>Smarter thinking (optional)</h3>
+    <p class="mid">Lyra thinks on the phone itself. With a free NVIDIA key (from build.nvidia.com) she uses NVIDIA's big models whenever there's internet: much smarter and quicker. Without internet she goes back to the phone's own brain.</p>
+    <p class="mid"><b>Note:</b> with a key, what you say to her is sent to NVIDIA to be answered. Without a key, nothing leaves this phone.</p>
+    <label class="mid">NVIDIA key<input id="hNvKey" type="password" autocomplete="off" placeholder="nvapi-…"></label>
+    <label class="mid">Model (leave empty for the default)<input id="hNvModel" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="nvidia/nemotron-3-ultra-550b-a55b"></label>
+    <div class="row wrap"><button class="btn go" id="hNvSave">Save and test</button><button class="btn" id="hNvClear">Remove key</button></div>
+    <p class="mid" id="hNvState"></p>
+  </div>
+
+  <div class="card">
+    <h3>Her look</h3>
+    <p class="mid">All of her as a 3D hologram, or just her hologram face. The 3D one uses a little more battery.</p>
+    <div class="row wrap"><button class="btn look" data-look="3d">🧍‍♀️ All of her (hologram)</button><button class="btn look" data-look="holo">✨ Hologram face</button></div>
+  </div>
+
+  <div class="card">
+    <h3>Buttons</h3>
+    <p class="mid">Her screen shows only her: tap her to talk. Switch the buttons on to also have Talk, Call, Reminders, Radio, Show me, Photo, My story and typing.</p>
+    <div class="row wrap"><button class="btn" id="hButtons"></button></div>
   </div>
 
   <div class="card">

@@ -15,7 +15,7 @@ const AppP = plug('App');
 const Speech = plug('SpeechRecognition');
 const Lyra = plug('LyraLocal');
 const $ = (id) => document.getElementById(id);
-const VERSION = '0.1.5';
+const VERSION = '0.2.1';
 
 // ---------------- what she keeps (on this phone only) ----------------
 let S = {
@@ -23,6 +23,9 @@ let S = {
   voice: 21, speed: 0.9, size: 1, storyMode: false, greeted: false,
   naturalVoice: false, phoneVoice: '', // the phone's own voice (quick) unless the natural Kokoro voice is chosen
   bubble: true, // her face floats as a small bubble when they leave the app (needs "Display over other apps")
+  look: '3d', // '3d' = all of her as a hologram (Rocketbox Female_Adult_01), 'holo' = the Lyra Radio hologram face
+  showButtons: false, // only her on the screen (tap her to talk) unless the buttons are switched on in Settings
+  nv: { key: '', model: '' }, nvError: '', // optional NVIDIA key: her big brain when online
   timing: null, // how long her last reply took, for Settings → About
 };
 async function load() {
@@ -80,6 +83,8 @@ function setFace(state) {
   talk.classList.toggle('on', state === 'listening');
   $('talkIcon').textContent = state === 'listening' ? '👂' : state === 'speaking' ? '✋' : '🎤';
   $('talkText').textContent = state === 'listening' ? "I'm listening…" : state === 'thinking' ? 'Thinking…' : state === 'speaking' ? 'Tap to stop' : 'Talk to me';
+  // with the buttons hidden, the line under her says the same
+  $('tapHint').textContent = state === 'listening' ? "👂 I'm listening…" : state === 'thinking' ? 'Thinking…' : state === 'speaking' ? 'Tap Lyra to stop her' : 'Tap Lyra to talk to her';
   awake(true);
 }
 function faceLevel(level) {
@@ -94,6 +99,7 @@ function faceLevel(level) {
 let mouthShape = 'rest', mouthSince = 0, mouthTimers = [];
 function mouthTo(shape) {
   if (shape === mouthShape) return;
+  window.lyraBody?.mouth(shape); // all of her in 3D, when that's her look
   const face = $('face');
   face.querySelector(`img[data-shape="${mouthShape}"]`)?.classList.remove('on');
   face.querySelector(`img[data-shape="${shape}"]`)?.classList.add('on');
@@ -149,7 +155,9 @@ function speakPiece(text) {
 }
 // without [[remember: …]] tags, markdown, or the stray " ." a removed tag leaves behind
 // (small models sometimes close the tag as "].]" instead of "]]")
-const tidy = (t) => String(t).replace(/\s*\[\[[^[]*?\](?:[.!?]?\])?\s*[.!?]?/g, ' ').replace(/([.!?])\s+\.(?=\s|$)/g, '$1').replace(/ +$/, '');
+// (and small models sometimes write lists and bold text, which make no sense read aloud)
+const tidy = (t) => String(t).replace(/\s*\[\[[^[]*?\](?:[.!?]?\])?\s*[.!?]?/g, ' ').replace(/([.!?])\s+\.(?=\s|$)/g, '$1')
+  .replace(/\*\*|__|^#+\s*/gm, '').replace(/ ?[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '').replace(/\s*\n+\s*(?:[*•-]|\d+[.)])\s+/g, ' ').replace(/\s*\n+\s*/g, ' ').replace(/ +$/, '');
 const cleanForVoice = (t) => tidy(t).replace(/[*_#`~>]/g, '').trim();
 function onSpoken(id) { const r = waiting.get(id); if (r) { waiting.delete(id); r(); } if (!waiting.size && faceState === 'speaking') setFace(''); }
 // Say something: shows the words big, speaks them sentence by sentence, resolves when she's finished.
@@ -266,6 +274,18 @@ async function handle(said) {
     // photos
     if (/\b(take|make|snap) (a |my |our |the )?(picture|photo|selfie|pic)\b/.test(t)) { await takePicture(/selfie|of me|my face|of us/.test(t) ? 'user' : null); return false; }
 
+    // the dictionary (WordNet, on the phone): meanings, other words, spellings
+    m = t.match(/\b(?:how (?:do you|do i|to|would you) spell|can you spell|spell(?: out)?(?: the word)?)\s+(?:the word\s+)?([a-z][a-z'-]{0,30}(?: [a-z][a-z'-]{0,30})?)$/);
+    if (m && !/^(it|that|this)$/.test(m[1])) { await spellWord(m[1]); return false; }
+    m = t.match(/\b(?:another|other|a different|different|better) words? (?:for|than|instead of)\s+(?:the word\s+)?([a-z][a-z' -]{1,30})$/) || t.match(/\bsynonyms? (?:of|for)\s+(?:the word\s+)?([a-z][a-z' -]{1,30})$/);
+    if (m) { await sayOtherWords(m[1]); return false; }
+    // "what does X mean", "meaning of X", "define X": always the dictionary
+    m = t.match(/\bwhat (?:does|do) (?:the word\s+)?([a-z][a-z' -]{1,30}?) mean$/) || t.match(/\b(?:what(?:'s| is) the meaning of|meaning of|define|definition of)\s+(?:the word\s+)?([a-z][a-z' -]{1,30})$/);
+    if (m && !/^(it|this|that|these|those|you|he|she|they|we|i)$/.test(m[1].trim()) && await sayMeaning(m[1])) return false;
+    // "what is a X": the dictionary only for an unusual single word ("what is a sextant"), else just a chat
+    m = t.match(/^what(?:'s| is) an? ([a-z][a-z'-]{3,30})$/);
+    if (m && await isRareWord(m[1]) && await sayMeaning(m[1])) return false;
+
     // looking through the camera
     if (/\b(look at (this|that|these|it)|what(?:'s| is) (this|that)|can you see|what do you see|read (this|that|it)( for me)?|what am i (holding|looking at)|show you something|let me show you|have a look|tell me what (you see|this is)|what does (this|it) say)\b/.test(t) || (camOn && !/\bclose\b/.test(t))) {
       return await lookAndAnswer(said);
@@ -361,7 +381,8 @@ function system() {
     '',
     'What the app can do when they ask, so you can tell them how: call family ("call Maria"), reminders ("remind me to take my pills at nine every day"),',
     'the time, the date and the weather, the radio ("play the radio"), YouTube videos ("show me a video of dancing"), taking pictures ("take a picture"),',
-    'looking through the camera ("look at this"), and writing their life story ("let me tell you about my life").',
+    'looking through the camera ("look at this"), writing their life story ("let me tell you about my life"),',
+    'and a dictionary ("what does serendipity mean?", "another word for happy", "how do you spell necessary?").',
     '',
     'When they tell you something worth remembering about themselves or their family (names, birthdays, what they like, health needs),',
     'add it at the very end of your reply like this: [[remember: the fact in a few words]]. Only when there is something new to keep; otherwise add nothing.',
@@ -398,6 +419,12 @@ function takeFacts(reply) {
 // Ask the AI and speak its reply sentence by sentence while it's still writing.
 async function think(text, image) {
   if (!native) return fakeBrain(text);
+  // with an NVIDIA key and the internet: NVIDIA's big models think; the phone's own brain is the fallback
+  if (S.nv?.key && navigator.onLine) {
+    const r = await thinkNvidia(text, image);
+    if (r) return r;
+  }
+  if (localStale) { localStale = false; resetBrain(); } // catch the phone brain up on what was said through NVIDIA
   if (!(await brainUp())) return '';
   setFace('thinking');
   $('herSaid').textContent = '';
@@ -417,6 +444,8 @@ async function think(text, image) {
   };
   const sub = await Lyra.addListener('token', (e) => { if (!firstWords) firstWords = Date.now() - t0; buf += e.text; flush(false); });
   let reply = '';
+  // (0.2.0 tried passing dictionary meanings of unusual words along with this: it made her repeat the
+  // definition instead of answering, so the brain gets their words as they said them)
   try { reply = (await Lyra.chat({ text, image: image || undefined })).text || buf; }
   catch (e) {
     console.warn('chat', e);
@@ -451,6 +480,99 @@ async function converse(said, image) {
 let lastQuestion = '';
 // in a desktop browser there's no AI: a stand-in so the page can be tried out
 async function fakeBrain(text) { const r = `(On the phone, my AI answers here. You said: "${text}".)`; await say(r); return r; }
+
+// ---------------- NVIDIA (optional: a free key from build.nvidia.com, pasted in Settings) ----------------
+// The key stays on this phone. With it, conversations go to NVIDIA to be answered; without it, nothing leaves the phone.
+const NV = 'https://integrate.api.nvidia.com/v1';
+const NV_DEFAULT = { talk: 'nvidia/nemotron-3-ultra-550b-a55b', backup: 'nvidia/nemotron-3.5-lightning-30b-a3b', eyes: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning' };
+let localStale = false;
+async function nvPost(body, timeoutMs) {
+  const r = await Http.request({ url: `${NV}/chat/completions`, method: 'POST', data: body, connectTimeout: 10000, readTimeout: timeoutMs,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${S.nv.key}` } });
+  if (r.status >= 400) throw new Error(`NVIDIA ${r.status}${r.status === 401 || r.status === 403 ? ' (the key was not accepted)' : ''}`);
+  const d = typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+  const t = (d.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+  if (!t) throw new Error('NVIDIA gave an empty answer');
+  return t;
+}
+async function nvChat(messages, maxTokens = 300) {
+  let last;
+  for (const model of [S.nv.model || NV_DEFAULT.talk, NV_DEFAULT.backup]) {
+    try { return await nvPost({ model, messages, max_tokens: maxTokens, temperature: 0.7, chat_template_kwargs: { enable_thinking: false } }, 30000); }
+    catch (e) { last = e; if (/not accepted/.test(e.message)) break; }
+  }
+  throw last;
+}
+async function nvLook(b64, question) {
+  return nvPost({ model: NV_DEFAULT.eyes, max_tokens: 300, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
+    messages: [{ role: 'user', content: [
+      { type: 'text', text: `This is a picture from the phone's camera, taken as they said: "${question}". Describe plainly what is in it and read out any writing exactly. 2 to 5 short sentences. Don't guess beyond what's visible.` },
+      { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } }] }] }, 60000);
+}
+// Returns the reply, or '' when NVIDIA couldn't answer (then the phone's own brain does)
+async function thinkNvidia(text, image) {
+  setFace('thinking'); $('herSaid').textContent = '';
+  const t0 = Date.now();
+  try {
+    let ask = text;
+    if (image) ask = `${text.split('\n(')[0]}\n(What you see through the phone's camera right now: ${await nvLook(image, text.split('\n(')[0])})`;
+    const msgs = [{ role: 'system', content: system() },
+      ...S.turns.slice(-10).map((x) => ({ role: x.role === 'her' ? 'assistant' : 'user', content: x.text })),
+      { role: 'user', content: ask }];
+    const reply = await nvChat(msgs);
+    const written = Date.now() - t0;
+    localStale = true;
+    let firstSound = 0;
+    const off = await Lyra.addListener('level', (e) => { if (!firstSound && e.level > 0) firstSound = Date.now() - t0; });
+    await say(tidy(reply));
+    off.remove();
+    S.timing = { firstWords: written, written, firstSound, total: Date.now() - t0, words: reply.split(/\s+/).length, voice: S.naturalVoice ? 'natural' : 'phone', image: !!image, brain: 'NVIDIA' };
+    S.nvError = ''; save();
+    return reply;
+  } catch (e) {
+    console.warn('nvidia', e);
+    S.nvError = `${new Date().toLocaleString()}: ${e.message || e}`; save();
+    if (faceState === 'thinking') setFace('');
+    return '';
+  }
+}
+
+// ---------------- the dictionary (WordNet, on the phone) ----------------
+const article = (w) => (/^[aeiou]/i.test(w) ? 'an' : 'a');
+async function lookUp(word) {
+  if (!native) return { found: word === 'serendipity', lemma: word, senses: [{ pos: 'noun', gloss: 'good luck in making unexpected and fortunate discoveries', syns: '' }] };
+  try { return await Lyra.lookUp({ word: word.trim() }); } catch { return { found: false }; }
+}
+async function isRareWord(word) {
+  if (!native) return false;
+  try { return (await Lyra.rareWords({ text: word })).words.length > 0; } catch { return false; }
+}
+// Returns false when the word isn't in the dictionary (then she just talks about it)
+async function sayMeaning(word) {
+  const r = await lookUp(word);
+  if (!r.found || !r.senses?.length) return false;
+  const [first, ...rest] = r.senses;
+  const name = cap1(r.lemma);
+  let s = `${name} is ${article(first.pos)} ${first.pos}. It means: ${first.gloss}.`;
+  const other = rest.find((x) => x.pos !== first.pos) || rest[0];
+  if (other) s += ` ${other.pos !== first.pos ? `As ${article(other.pos)} ${other.pos}, it` : 'It'} can also mean: ${other.gloss}.`;
+  await say(s);
+  return true;
+}
+async function sayOtherWords(word) {
+  const r = await lookUp(word);
+  const words = [...new Set((r.senses || []).flatMap((x) => (x.syns ? x.syns.split(', ') : [])))].filter((w) => w !== r.lemma).slice(0, 6);
+  if (!r.found) { await say(`Sorry, I don't know the word ${word}.`); return; }
+  if (!words.length) { await say(`I don't know another word for ${r.lemma}. It means: ${r.senses[0].gloss}.`); return; }
+  await say(`Other words for ${r.lemma}: ${words.slice(0, -1).join(', ')}${words.length > 1 ? ' or ' : ''}${words.slice(-1)}.`);
+}
+async function spellWord(word) {
+  const w = word.trim().toLowerCase();
+  const r = await lookUp(w);
+  const letters = w.replace(/[^a-z' -]/g, '').split('').map((c) => (c === ' ' ? 'space' : c === "'" ? 'apostrophe' : c === '-' ? 'dash' : c.toUpperCase()));
+  $('herSaid').textContent = `${w}\n${letters.filter((l) => l.length === 1).join(' ')}`;
+  await say(`${cap1(w)} is spelled: ${letters.join(', ')}.${r.found ? '' : " I think that's right, but I'm not sure that word is in my dictionary."}`, { show: false });
+}
 
 // ---------------- calls ----------------
 const normName = (s) => String(s).toLowerCase().replace(/\b(my|our|the|please|now|for me|right now|again)\b/g, '').replace(/[^a-zÀ-ɏ' ]/g, '').replace(/\s+/g, ' ').trim();
@@ -777,16 +899,24 @@ async function startStory() {
 }
 async function writeStory() {
   if (!S.story.length) { await say('You haven\'t told me any memories yet. Say "let me tell you about my life" and I\'ll ask you some questions.'); return; }
-  if (!native || !(await brainUp())) return;
+  const useNv = !!(native && S.nv?.key && navigator.onLine);
+  if (!native || (!useNv && !(await brainUp()))) return;
   await say("I'll write your story now. It takes a little while, so I'll tell you when it's ready.");
   setFace('thinking');
   const chapters = [];
+  const writer = 'You write life stories for older people, in their own voice. Write in the first person ("I"), warm and simple, like they are telling it to their grandchildren. Use ONLY what they said: never invent names, places, dates or events. No headings, no lists.';
   try {
     for (let i = 0; i < S.story.length; i += 6) {
       const notes = S.story.slice(i, i + 6).map((n) => `Question: ${n.q}\nThey said: ${n.a}`).join('\n\n');
-      await Lyra.resetChat({ maxTokens: 700, system: 'You write life stories for older people, in their own voice. Write in the first person ("I"), warm and simple, like they are telling it to their grandchildren. Use ONLY what they said: never invent names, places, dates or events. No headings, no lists.', history: [] });
-      const r = await Lyra.chat({ text: `Write this part of ${S.name || 'my'} life story as one or two short paragraphs, from these memories:\n\n${notes}` });
-      chapters.push(String(r.text || '').replace(/\[\[[\s\S]*?\]\]/g, '').trim());
+      const ask = `Write this part of ${S.name || 'my'} life story as one or two short paragraphs, from these memories:\n\n${notes}`;
+      let text = '';
+      if (useNv) try { text = await nvChat([{ role: 'system', content: writer }, { role: 'user', content: ask }], 800); } catch (e) { S.nvError = String(e.message || e); }
+      if (!text) {
+        if (!(await brainUp())) return;
+        await Lyra.resetChat({ maxTokens: 700, system: writer, history: [] });
+        text = (await Lyra.chat({ text: ask })).text;
+      }
+      chapters.push(String(text || '').replace(/\[\[[\s\S]*?\]\]/g, '').trim());
     }
     S.storyText = chapters.filter(Boolean).join('\n\n'); save(); renderStory();
     await say(`Your story is ready, ${who()}. Would you like me to read it to you? Just press "Read it to me".`);
@@ -799,7 +929,7 @@ async function readStory() {
 }
 
 async function sayHelp() {
-  await say(`Just talk to me, ${who()}. Press the green button and say things like: what time is it. What's the weather. Call Maria. Remind me to take my pills at nine every day. Play the radio. Show me a video of old songs. Take a picture. Look at this. Or: let me tell you about my life. You can also just chat with me.`);
+  await say(`Just talk to me, ${who()}. ${cap1(howToTalk())} and say things like: what time is it. What's the weather. Call Maria. Remind me to take my pills at nine every day. Play the radio. Show me a video of old songs. Take a picture. Look at this. What does a word mean, or how do you spell it. Or: let me tell you about my life. You can also just chat with me.`);
 }
 
 // ---------------- first open: getting ready ----------------
@@ -871,14 +1001,16 @@ async function greet() {
     pending = { kind: 'name' };
     await say("Hello! I'm Lyra. I'm here to help you and keep you company. What's your name?");
     const said = await hear();
-    if (said) await handle(said); else { pending = null; await say('You can tell me your name any time. Just press the green button.'); }
+    if (said) await handle(said); else { pending = null; await say(`You can tell me your name any time. Just ${howToTalk()}.`); }
     return;
   }
   const h = new Date().getHours();
-  await say(`${h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'}, ${S.name}. Press the green button when you want to talk.`);
+  await say(`${h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'}, ${S.name}. ${cap1(howToTalk())} when you want to talk.`);
 }
+// how they start talking to her: tap her, or the green button when the buttons are on
+const howToTalk = () => (S.showButtons ? 'press the green button' : 'tap me');
 async function welcome() {
-  await say(`Lovely to meet you, ${S.name}. Whenever you want me, press the big green button and talk. You can ask me the time or the weather, ask me to call someone, play the radio, remind you about your pills, or just chat. What would you like to do?`);
+  await say(`Lovely to meet you, ${S.name}. Whenever you want me, ${howToTalk()} and talk. You can ask me the time or the weather, ask me to call someone, play the radio, remind you about your pills, or just chat. What would you like to do?`);
 }
 
 // ---------------- screens ----------------
@@ -887,6 +1019,22 @@ function showHome() { showScreen('home'); }
 function openStory() { renderStory(); showScreen('story'); }
 function tick() { const d = new Date(); $('clock').textContent = `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]} · ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 function applySize() { document.documentElement.style.setProperty('--s', S.size); }
+// her look: the hologram face, or all of her in 3D (the 3D part only loads when chosen)
+let body3dLoaded = false;
+function applyLook() {
+  const three = S.look === '3d';
+  $('stage').classList.toggle('look-3d', three);
+  $('body3d').hidden = !three;
+  if (three && !body3dLoaded) {
+    body3dLoaded = true;
+    const s = document.createElement('script'); s.type = 'module'; s.src = 'body3d.js';
+    document.body.appendChild(s);
+  }
+  for (const b of document.querySelectorAll('.look')) b.classList.toggle('on', b.dataset.look === (S.look || 'holo'));
+  $('home').classList.toggle('no-buttons', !S.showButtons);
+  $('hButtons').textContent = S.showButtons ? '✅ Buttons on (tap to hide them)' : 'Show the buttons';
+  $('hButtons').classList.toggle('on', !!S.showButtons);
+}
 function applyVoice() { if (native) Lyra.setVoice({ id: S.voice, speed: S.speed, phoneVoice: S.phoneVoice }).catch(() => {}); }
 // her voice: the phone's own (quick), or Kokoro (natural, but slow on many phones)
 async function startVoice() {
@@ -933,8 +1081,9 @@ function renderHelper() {
   if (!S.facts.length) hm.textContent = 'Nothing yet. She remembers things as you talk.';
   renderProblems();
   renderBubble();
+  renderNvidia();
   const tm = S.timing, sec = (ms) => `${(ms / 1000).toFixed(1)} s`;
-  const timing = tm ? ` Her last reply: first words ${sec(tm.firstWords)}, she started speaking at ${sec(tm.firstSound)}, finished writing at ${sec(tm.written)} (${tm.words} words), all done at ${sec(tm.total)} with the ${tm.voice} voice${tm.image ? ', with a photo' : ''}.` : '';
+  const timing = tm ? ` Her last reply: first words ${sec(tm.firstWords)}, she started speaking at ${sec(tm.firstSound)}, finished writing at ${sec(tm.written)} (${tm.words} words), all done at ${sec(tm.total)}, thinking with ${tm.brain || 'the phone'}, with the ${tm.voice} voice${tm.image ? ', with a photo' : ''}.` : '';
   $('hAbout').textContent = `Lyra ${VERSION}${brainBackend ? ` (thinking on the ${brainBackend.toUpperCase()})` : ''}.${timing} Everything she knows stays on this phone. Her mind (Gemma) and voice run on the phone itself; she only uses the internet for the weather, radio and YouTube.`;
 }
 async function renderVoices() {
@@ -953,6 +1102,12 @@ async function renderVoices() {
       async () => { S.phoneVoice = v.name; save(); applyVoice(); renderVoices(); await sample(); })));
   } catch { $('hVoices').replaceChildren(); }
 }
+function renderNvidia() {
+  $('hNvKey').value = S.nv?.key || ''; $('hNvModel').value = S.nv?.model || '';
+  $('hNvState').textContent = !S.nv?.key ? 'No key: she thinks on the phone only.'
+    : S.nvError ? `Last problem: ${S.nvError}. She uses the phone's brain until it works again.`
+      : `Key saved. She thinks with ${(S.nv.model || NV_DEFAULT.talk).split('/').pop()} when online.`;
+}
 // the bubble's service starts (hidden) while she's open: Android won't start it once she's in the background
 async function startBubble() {
   if (!native || !S.bubble) return;
@@ -969,7 +1124,7 @@ async function renderProblems() {
   try {
     const p = await Lyra.lastProblem();
     const started = brainReady ? `her mind started in ${(p.startMs / 1000).toFixed(0)} s` : brainProblem ? `her mind didn't start: ${brainProblem}` : 'her mind is still starting';
-    problemText = `Lyra ${VERSION} on ${p.model}, thinking on ${brainBackend || '?'}${p.gpuBad ? ' (GPU turned off after a crash)' : ''}, ${started}\n${p.text || 'No problems.'}`;
+    problemText = `Lyra ${VERSION} on ${p.model}, thinking on ${brainBackend || '?'}${p.gpuBad ? ' (GPU turned off after a crash)' : ''}, ${started}${S.nv?.key ? `, NVIDIA key set${S.nvError ? ` (last problem: ${S.nvError})` : ''}` : ''}\n${p.text || 'No problems.'}`;
     $('hProblems').textContent = problemText;
   } catch { $('hProblems').textContent = 'No problems.'; }
 }
@@ -1010,6 +1165,20 @@ function wire() {
   $('hBigger').onclick = () => { S.size = Math.min(1.6, +(S.size + 0.1).toFixed(2)); applySize(); save(); };
 
   $('hVoiceSwitch').onclick = () => switchVoice().catch((e) => toast(String(e.message || e)));
+  $('hButtons').onclick = () => { S.showButtons = !S.showButtons; save(); applyLook(); };
+  for (const b of document.querySelectorAll('.look')) b.onclick = () => { S.look = b.dataset.look; save(); applyLook(); toast(S.look === '3d' ? 'All of her, in 3D' : 'Her hologram face'); };
+  $('hNvSave').onclick = async () => {
+    const key = $('hNvKey').value.trim();
+    let model = $('hNvModel').value.trim().replace(/^https?:\/\/(build|integrate\.api)\.nvidia\.com\//i, '').replace(/[?#].*$/, '').split('/').filter(Boolean).slice(0, 2).join('/');
+    if (model && !/^[\w.-]+\/[\w.:-]+$/.test(model)) { toast("That model name doesn't look right (like nvidia/…)"); return; }
+    S.nv = { key, model }; save(); $('hNvModel').value = model;
+    if (!key) { renderNvidia(); return; }
+    $('hNvState').textContent = 'Testing…';
+    try { await nvChat([{ role: 'user', content: 'Say hello in three words.' }], 20); S.nvError = ''; save(); toast('NVIDIA works'); }
+    catch (e) { S.nvError = `${new Date().toLocaleString()}: ${e.message || e}`; save(); toast(String(e.message || e)); }
+    renderNvidia();
+  };
+  $('hNvClear').onclick = () => { S.nv = { key: '', model: '' }; S.nvError = ''; save(); $('hNvKey').value = ''; $('hNvModel').value = ''; renderNvidia(); };
   $('hBubble').onclick = async () => {
     if (!native) return;
     const { allowed } = await Lyra.bubbleAllowed();
@@ -1050,7 +1219,7 @@ async function tile(what) {
 // ---------------- start ----------------
 async function start() {
   await load();
-  applySize(); wire(); tick(); setInterval(tick, 15000);
+  applySize(); applyLook(); wire(); tick(); setInterval(tick, 15000);
   if (native) {
     Lyra.addListener('spoken', (e) => onSpoken(e.id));
     Lyra.addListener('level', (e) => faceLevel(e.level));

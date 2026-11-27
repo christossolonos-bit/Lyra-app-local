@@ -160,6 +160,8 @@ class LyraLocalPlugin : Plugin() {
         val mi = android.app.ActivityManager.MemoryInfo(); am.getMemoryInfo(mi); return mi.totalMem
     }
     // big or small: set once from the phone's memory, and stepped down for good after an out-of-memory close
+    // The tiny 450M mind is only a last resort (0.2.0 test: it loops and loses track of who's who in a conversation),
+    // so a 4 GB phone starts on the small one, which ran fine on a 4 GB emulator (1.3 GB in use)
     private fun brainSize(): String = flags.getString("brainSize", null) ?: (if (ramBytes() >= BIG_RAM) "big" else "small").also {
         flags.edit().putString("brainSize", it).commit()
     }
@@ -658,6 +660,99 @@ class LyraLocalPlugin : Plugin() {
             .putExtra(Intent.EXTRA_TEXT, call.getString("text", ""))
         context.startActivity(Intent.createChooser(i, "Send to…").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         call.resolve()
+    }
+
+    // ---------------- WordNet: an English dictionary on the phone (0.2.0) ----------------
+    // Princeton WordNet 3.0 (free to share with its notice), trimmed to each word's three most-used meanings.
+    // She reads meanings out ("what does serendipity mean?"), gives other words ("another word for happy"),
+    // and checks spellings.
+    private var wordnet: android.database.sqlite.SQLiteDatabase? = null
+    private fun wn(): android.database.sqlite.SQLiteDatabase {
+        wordnet?.let { return it }
+        val f = File(context.filesDir, "wordnet-3.db")
+        if (!f.exists()) {
+            for (old in listOf("wordnet-1.db", "wordnet-2.db")) File(context.filesDir, old).delete()
+            val tmp = File(context.filesDir, "wordnet.tmp")
+            context.assets.open("wordnet.db").use { i -> FileOutputStream(tmp).use { o -> i.copyTo(o) } }
+            tmp.renameTo(f)
+        }
+        return android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).also { wordnet = it }
+    }
+    // "running" -> run, "babies" -> baby, "happier" -> happy: the forms WordNet keeps
+    private fun lemmaOf(word: String): String? {
+        val w = word.lowercase().trim().trim('.', ',', '!', '?', '"', '\'')
+        val c = linkedSetOf(w)
+        fun add(x: String) { if (x.length > 1) c.add(x) }
+        if (w.endsWith("ies")) add(w.dropLast(3) + "y")
+        if (w.endsWith("ied")) add(w.dropLast(3) + "y")
+        if (w.endsWith("ier")) add(w.dropLast(3) + "y")
+        if (w.endsWith("iest")) add(w.dropLast(4) + "y")
+        if (w.endsWith("es")) add(w.dropLast(2))
+        if (w.endsWith("s")) add(w.dropLast(1))
+        for (suf in listOf("ing", "ed", "er", "est")) if (w.endsWith(suf)) {
+            val stem = w.dropLast(suf.length)
+            add(stem); add(stem + "e")
+            if (stem.length > 2 && stem.last() == stem[stem.length - 2]) add(stem.dropLast(1)) // running -> run
+        }
+        val db = wn()
+        val known = c.filter { x -> db.rawQuery("SELECT 1 FROM f WHERE lemma = ?", arrayOf(x)).use { it.moveToFirst() } }
+        if (known.isEmpty()) return null
+        // "running" is in WordNet too, but only as a football play: for -ing/-ed words a more common base word wins
+        if (known.first() == w && (w.endsWith("ing") || w.endsWith("ed")) && known.size > 1) {
+            val base = known.drop(1).maxByOrNull { used(it) }!!
+            if (used(base) > used(w)) return base
+        }
+        return known.first()
+    }
+    // how often WordNet saw the word used (its SemCor counts): bigger = more common
+    private fun used(word: String): Int =
+        wn().rawQuery("SELECT freq FROM f WHERE lemma = ?", arrayOf(word)).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    @PluginMethod
+    fun lookUp(call: PluginCall) {
+        val word = call.getString("word", "")!!
+        netPool.execute {
+            try {
+                val lemma = lemmaOf(word)
+                val r = JSObject()
+                r.put("found", lemma != null)
+                if (lemma != null) {
+                    r.put("lemma", lemma)
+                    val arr = com.getcapacitor.JSArray()
+                    wn().rawQuery("SELECT pos, gloss, syns FROM w WHERE lemma = ? ORDER BY n", arrayOf(lemma)).use { q ->
+                        while (q.moveToNext()) { val o = JSObject(); o.put("pos", q.getString(0)); o.put("gloss", q.getString(1)); o.put("syns", q.getString(2)); arr.put(o) }
+                    }
+                    r.put("senses", arr)
+                }
+                call.resolve(r)
+            } catch (e: Exception) { call.reject(e.message ?: "dictionary failed") }
+        }
+    }
+
+    // Unusual words in what they said (long, and rarely used), with their main meaning. Used to tell "what is a
+    // sextant?" (the dictionary) from "what is a good film?" (a chat). (0.2.0 also passed these meanings to the
+    // brain: it made her repeat the definition instead of answering, so that was taken out.)
+    @PluginMethod
+    fun rareWords(call: PluginCall) {
+        val text = call.getString("text", "")!!
+        netPool.execute {
+            val arr = com.getcapacitor.JSArray()
+            try {
+                val seen = HashSet<String>()
+                for (raw in Regex("[A-Za-z][A-Za-z'-]{5,}").findAll(text).map { it.value.lowercase() }) {
+                    if (!seen.add(raw) || arr.length() >= 3) continue
+                    val lemma = lemmaOf(raw) ?: continue
+                    // unusual = hardly ever used, with few meanings ("sextant", "serendipity")
+                    var rare = false
+                    wn().rawQuery("SELECT freq, senses FROM f WHERE lemma = ?", arrayOf(lemma)).use { if (it.moveToFirst()) rare = it.getInt(0) <= 1 && it.getInt(1) <= 3 }
+                    if (!rare) continue
+                    wn().rawQuery("SELECT gloss FROM w WHERE lemma = ? ORDER BY n LIMIT 1", arrayOf(lemma)).use {
+                        if (it.moveToFirst()) { val o = JSObject(); o.put("word", raw); o.put("gloss", it.getString(0)); arr.put(o) }
+                    }
+                }
+            } catch (_: Exception) { }
+            val r = JSObject(); r.put("words", arr); call.resolve(r)
+        }
     }
 
     // ---------------- her face as a floating bubble while the app is in the background ----------------

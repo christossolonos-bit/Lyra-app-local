@@ -92,3 +92,20 @@ input[type=range] { padding:0; border:0; accent-color:var(--accent); }
 .report { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; color:var(--muted); background:var(--bg); border-radius:12px; padding:10px; max-height:260px; overflow-y:auto; margin:6px 0; }
 .toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--text); color:var(--bg); padding:12px 18px; border-radius:14px; opacity:0; transition:opacity .2s; pointer-events:none; max-width:calc(100% - 32px); text-align:center; font-size:calc(18px * var(--s)); }
 .toast.show { opacity:1; }
+
+/* all of her in 3D, as a hologram, filling the screen (Settings → Her look) */
+.body3d { position:absolute; inset:0; background:radial-gradient(ellipse 34% 5% at 50% 95%, rgba(79,227,255,.45), rgba(79,227,255,.08) 60%, transparent 75%); }
+.body3d canvas { width:100%; height:100%; display:block; }
+.body-note { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:calc(16px * var(--s)); }
+.body3d.ready .body-note { display:none; }
+.stage.look-3d { flex:1 1 auto; min-height:0; }
+.stage.look-3d .face-wrap { width:100%; height:100%; aspect-ratio:auto; border-radius:0; }
+.stage.look-3d .face, .stage.look-3d .ring { display:none; }
+.stage.look-3d.with-camera { flex:0 0 auto; }
+.stage.look-3d.with-camera .face-wrap { width:84px; height:150px; }
+.look.on, .btn.on { background:var(--accent); color:#00222b; }
+/* only her: the buttons are hidden unless switched on in Settings; tapping her is how you talk */
+#home.no-buttons #talk, #home.no-buttons .tiles, #home.no-buttons .type { display:none; }
+#home.no-buttons .stage:not(.look-3d) { flex:1 1 auto; align-items:center; }
+.tap-hint { color:var(--muted); font-size:calc(17px * var(--s)); margin:0 0 8px; text-align:center; }
+#home:not(.no-buttons) .tap-hint { display:none; }

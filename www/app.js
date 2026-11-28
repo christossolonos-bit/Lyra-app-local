@@ -15,7 +15,7 @@ const AppP = plug('App');
 const Speech = plug('SpeechRecognition');
 const Lyra = plug('LyraLocal');
 const $ = (id) => document.getElementById(id);
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 
 // ---------------- what she keeps (on this phone only) ----------------
 let S = {
@@ -149,7 +149,8 @@ function sentences(text) {
 function speakPiece(text) {
   const id = ++sayId;
   const done = new Promise((r) => waiting.set(id, r));
-  if (native) Lyra.speak({ id, text: cleanForVoice(text) }).catch(() => waiting.get(id)?.());
+  if (fishOn()) fishSpeak(id, cleanForVoice(text)); // her Fish voice, when a key is set and there's internet
+  else if (native) Lyra.speak({ id, text: cleanForVoice(text) }).catch(() => waiting.get(id)?.());
   else browserSpeak(id, cleanForVoice(text));
   return done;
 }
@@ -173,6 +174,7 @@ let lastSaid = '';
 function hush() {
   for (const r of waiting.values()) r();
   waiting.clear();
+  stopFish();
   if (native) Lyra.stopSpeaking().catch(() => {}); else if (window.speechSynthesis) speechSynthesis.cancel();
   faceLevel(0);
   for (const t of mouthTimers) clearTimeout(t);
@@ -204,6 +206,7 @@ async function hear() {
   finally { listening = false; if (faceState === 'listening') setFace(''); }
 }
 async function talkPressed() {
+  if (handsFree) { stopHandsFree(); hush(); try { await Speech.stop(); } catch { /* not listening */ } toast('Tap Lyra to talk again'); return; }
   if (listening) { try { await Speech.stop(); } catch { /* not listening */ } return; }
   if (faceState === 'speaking') { hush(); return; }
   if (busy) { toast('One moment, I am thinking'); return; }
@@ -270,6 +273,9 @@ async function handle(said) {
     // phone numbers they tell her
     m = said.match(/^(?:add\s+)?(?:my\s+)?(.+?)(?:'s|s)?\s+(?:phone\s+)?number\s+is\s+([+\d][\d\s\-()]{5,})$/i) || said.match(/^add\s+(?:my\s+)?(.+?)\s+([+\d][\d\s\-()]{5,})$/i);
     if (m) { const c = saveContact(m[1], m[2]); await say(`Got it. I've saved ${c.name}'s number. Just say "call ${c.name}" any time.`); return false; }
+
+    // the shopping list, diary, news, moving a reminder, other apps, messages, hands-free (more.js)
+    { const r = await more(said, t); if (r !== 'pass') return r; }
 
     // reminders (before calls: "remind me to call the doctor")
     if (/\b(what|which) (are )?(my )?reminders\b|\bmy reminders\b|\bwhat (pills|medicine|tablets)\b|\bwhen do i take\b/.test(t)) { await listReminders(); return false; }
@@ -372,14 +378,17 @@ async function answerPending(p, said, t) {
     if (NO.test(t) && t.split(' ').length < 3) return await playRadio('radio');
     return await playRadio(`${t} radio`);
   }
+  if (p.kind.startsWith('x:')) return await answerMore(p, said, t);
   return 'pass';
 }
 
 // ---------------- conversation with the small AI on the phone ----------------
+let recalled = null; // smart memory's pick for this reply
 let brainReady = false, brainTurns = 0, brainBackend = '', brainSize = '';
 function system() {
   const d = new Date();
-  const facts = S.facts.slice(-40).map((f) => `- ${f.t}`).join('\n');
+  // with NVIDIA: the things that matter to what they just said (online.js); otherwise the newest 40
+  const facts = (recalled || S.facts.slice(-40).map((f) => f.t)).map((t) => `- ${t}`).join('\n');
   const lines = [
     `You are Lyra, a warm, patient and cheerful companion who lives in ${S.name ? `${S.name}'s` : 'this'} phone.`,
     `${S.name || 'The person you talk with'} may be elderly or have a disability, and may not know much about phones.`,
@@ -427,7 +436,7 @@ function takeFacts(reply) {
     const f = m[1].trim().replace(/[.\s]+$/, '');
     if (f.length > 3 && !/^(none|nothing|n\/?a|no(thing)? new|the fact in a few words)$/i.test(f) && !/^(lyra|you are|i am)\b/i.test(f) &&!S.facts.some((x) => x.t.toLowerCase() === f.toLowerCase())) S.facts.push({ t: f, at: Date.now() });
   }
-  if (S.facts.length > 80) S.facts = S.facts.slice(-80);
+  if (S.facts.length > factLimit()) S.facts = S.facts.slice(-factLimit());
 }
 
 // Ask the AI and speak its reply sentence by sentence while it's still writing.
@@ -504,7 +513,7 @@ async function fakeBrain(text) { const r = `(On the phone, my AI answers here. Y
 // ---------------- NVIDIA (optional: a free key from build.nvidia.com, pasted in Settings) ----------------
 // The key stays on this phone. With it, conversations go to NVIDIA to be answered; without it, nothing leaves the phone.
 const NV = 'https://integrate.api.nvidia.com/v1';
-const NV_DEFAULT = { talk: 'nvidia/nemotron-3-ultra-550b-a55b', backup: 'nvidia/nemotron-3.5-lightning-30b-a3b', eyes: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning' };
+const NV_DEFAULT = { talk: 'nvidia/nemotron-3-ultra-550b-a55b', backup: 'nvidia/nemotron-3.5-lightning-30b-a3b', eyes: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', eyes2: 'nvidia/nemotron-3.5-super-vl-120b-a12b' };
 let localStale = false;
 async function nvPost(body, timeoutMs) {
   const r = await Http.request({ url: `${NV}/chat/completions`, method: 'POST', data: body, connectTimeout: 10000, readTimeout: timeoutMs,
@@ -524,7 +533,14 @@ async function nvChat(messages, maxTokens = 300) {
   throw last;
 }
 async function nvLook(b64, question) {
-  return nvPost({ model: NV_DEFAULT.eyes, max_tokens: 300, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
+  let last;
+  for (const model of [NV_DEFAULT.eyes, NV_DEFAULT.eyes2]) { // a second pair of eyes if the first is busy
+    try { return await nvLookWith(model, b64, question); } catch (e) { last = e; if (/not accepted/.test(e.message)) break; }
+  }
+  throw last;
+}
+async function nvLookWith(model, b64, question) {
+  return nvPost({ model, max_tokens: 300, temperature: 0.2, chat_template_kwargs: { enable_thinking: false },
     messages: [{ role: 'user', content: [
       { type: 'text', text: `This is a picture from the phone's camera, taken as they said: "${question}". Describe plainly what is in it and read out any writing exactly. 2 to 5 short sentences. Don't guess beyond what's visible.` },
       { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } }] }] }, 60000);
@@ -535,6 +551,7 @@ async function thinkNvidia(text, image) {
   const t0 = Date.now();
   try {
     let ask = text;
+    recalled = await recallFacts(text.split('\n(')[0]);
     if (image) ask = `${text.split('\n(')[0]}\n(What you see through the phone's camera right now: ${await nvLook(image, text.split('\n(')[0])})`;
     const msgs = [{ role: 'system', content: system() },
       ...S.turns.slice(-10).map((x) => ({ role: x.role === 'her' ? 'assistant' : 'user', content: x.text })),
@@ -554,7 +571,7 @@ async function thinkNvidia(text, image) {
     S.nvError = `${new Date().toLocaleString()}: ${e.message || e}`; save();
     if (faceState === 'thinking') setFace('');
     return '';
-  }
+  } finally { recalled = null; }
 }
 
 // ---------------- the dictionary (WordNet, on the phone) ----------------
@@ -956,7 +973,7 @@ async function readStory() {
 }
 
 async function sayHelp() {
-  await say(`Just talk to me, ${who()}. ${cap1(howToTalk())} and say things like: what time is it. What's the weather. Call Maria. Remind me to take my pills at nine every day. Play the radio. Show me a video of old songs. Take a picture. Look at this. What does a word mean, or how do you spell it. Or: let me tell you about my life. You can also just chat with me.`);
+  await say(`Just talk to me, ${who()}. ${cap1(howToTalk())} and say things like: what time is it. What's the weather. Call Maria. Remind me to take my pills at nine every day. Play the radio. Show me a video of old songs. Take a picture. Look at this. What does a word mean, or how do you spell it. Or: let me tell you about my life. ${MORE_HELP} You can also just chat with me.`);
 }
 
 // ---------------- first open: getting ready ----------------
@@ -1003,6 +1020,7 @@ async function wake() {
   Lyra.status().then((st) => { brainSize = st.brainSize || brainSize; }).catch(() => {});
   if (!usingNvidia()) startBrain();
   await greet();
+  startMore(); autoDiary();
   if (brainLoading) await brainLoading;
   if (faceState === 'thinking') setFace('');
 }
@@ -1130,9 +1148,10 @@ function renderHelper() {
   renderProblems();
   renderBubble();
   renderNvidia();
+  renderMore(); renderFish();
   const tm = S.timing, sec = (ms) => `${(ms / 1000).toFixed(1)} s`;
   const timing = tm ? ` Her last reply: first words ${sec(tm.firstWords)}, she started speaking at ${sec(tm.firstSound)}, finished writing at ${sec(tm.written)} (${tm.words} words), all done at ${sec(tm.total)}, thinking with ${tm.brain || 'the phone'}, with the ${tm.voice} voice${tm.image ? ', with a photo' : ''}.` : '';
-  $('hAbout').textContent = `Lyra ${VERSION}${brainBackend ? ` (thinking on the ${brainBackend.toUpperCase()})` : ''}.${timing} Everything she knows stays on this phone. Her mind (Gemma) and voice run on the phone itself; she only uses the internet for the weather, radio and YouTube.`;
+  $('hAbout').textContent = `Lyra ${VERSION}${brainBackend ? ` (thinking on the ${brainBackend.toUpperCase()})` : ''}.${timing} Everything she knows stays on this phone. Her mind and voice run on the phone itself; she only uses the internet for the weather, news, radio and YouTube (and NVIDIA or Fish, if their keys are added).`;
 }
 async function renderVoices() {
   const pick = (label, on, fn) => { const b = document.createElement('button'); b.className = `btn voice${on ? ' on' : ''}`; b.textContent = label; b.onclick = fn; return b; };
@@ -1188,6 +1207,7 @@ function renderStory() {
 }
 
 function wire() {
+  wireMore(); wireFish();
   $('talk').onclick = talkPressed;
   $('faceBtn').onclick = talkPressed;
   $('stopPlay').onclick = () => { stopRadio(); hush(); };

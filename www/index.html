@@ -110,6 +110,39 @@
   </div>
 
   <div class="card">
+    <h3>Shopping list</h3>
+    <div id="hList"></div>
+    <form class="row" id="hListForm"><input id="hListText" placeholder="e.g. bread, milk"><button class="btn go">Add</button></form>
+  </div>
+
+  <div class="card">
+    <h3>Diary</h3>
+    <p class="mid">What they asked her to write down. With an NVIDIA key she also writes a few lines about each day.</p>
+    <div id="hDiary"></div>
+  </div>
+
+  <div class="card">
+    <h3>News</h3>
+    <p class="mid">Where "what's the news" comes from. The first one is read unless they name another.</p>
+    <div id="hFeeds"></div>
+    <div class="row wrap" id="hFeedPresets"></div>
+    <form class="row wrap" id="hFeedForm"><input id="hFeedName" placeholder="Name"><input id="hFeedUrl" placeholder="RSS address (https://…)" inputmode="url" autocapitalize="off"><button class="btn go">Add</button></form>
+  </div>
+
+  <div class="card">
+    <h3>Apps I can open</h3>
+    <p class="mid">Tick the apps she may open when asked ("open WhatsApp"). She opens nothing else.</p>
+    <div class="picks" id="hApps"></div>
+  </div>
+
+  <div class="card">
+    <h3>Messages she reads out</h3>
+    <p class="mid">She can read new messages aloud ("any new messages?"), only from the apps ticked here. Nothing from other apps is kept, and nothing leaves the phone.</p>
+    <div class="row wrap"><button class="btn" id="hMsgAccess">Allow Lyra to read notifications</button></div>
+    <div class="picks" id="hMsgApps"></div>
+  </div>
+
+  <div class="card">
     <h3>Town (for the weather)</h3>
     <p class="mid" id="hPlace"></p>
     <form class="row" id="hPlaceForm"><input id="hPlaceText" placeholder="Town"><button class="btn go">Find</button></form>
@@ -132,6 +165,17 @@
     <label class="mid">Model (leave empty for the default)<input id="hNvModel" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="nvidia/nemotron-3-ultra-550b-a55b"></label>
     <div class="row wrap"><button class="btn go" id="hNvSave">Save and test</button><button class="btn" id="hNvClear">Remove key</button></div>
     <p class="mid" id="hNvState"></p>
+  </div>
+
+  <div class="card">
+    <h3>Natural cloud voice (optional)</h3>
+    <p class="mid">With a free Fish Audio key (fish.audio) and a voice ID, she speaks with that voice whenever there's internet. Without internet, or if it stops working, she uses the phone's voice.</p>
+    <p class="mid"><b>Note:</b> what she says is sent to Fish Audio to be turned into speech.</p>
+    <label class="mid">Fish Audio key<input id="hFishKey" type="password" autocomplete="off"></label>
+    <label class="mid">Voice ID<input id="hFishVoice" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="mid">Model (leave empty for the free one)<input id="hFishModel" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="s2.1-pro-free"></label>
+    <div class="row wrap"><button class="btn go" id="hFishSave">Save and test</button><button class="btn" id="hFishClear">Remove key</button></div>
+    <p class="mid" id="hFishState"></p>
   </div>
 
   <div class="card">
@@ -174,7 +218,10 @@
 
 <div class="toast" id="toast"></div>
 <audio id="radio"></audio>
+<audio id="fish"></audio>
 <script src="capacitor-core.js"></script>
+<script src="online.js"></script>
+<script src="more.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

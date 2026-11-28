@@ -837,6 +837,82 @@ class LyraLocalPlugin : Plugin() {
     }
 
     // ---------------- her face as a floating bubble while the app is in the background ----------------
+    // ---------------- other apps (0.4.0): only the ones a helper allowed in Settings are opened ----------------
+    @PluginMethod
+    fun listApps(call: PluginCall) {
+        val pm = context.packageManager
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val seen = HashSet<String>(); val arr = com.getcapacitor.JSArray()
+        for (r in pm.queryIntentActivities(i, 0)) {
+            val p = r.activityInfo.packageName
+            if (!seen.add(p) || p == context.packageName) continue
+            arr.put(JSObject().put("package", p).put("name", r.loadLabel(pm).toString()))
+        }
+        call.resolve(JSObject().put("apps", arr))
+    }
+
+    @PluginMethod
+    fun openApp(call: PluginCall) {
+        val i = context.packageManager.getLaunchIntentForPackage(call.getString("package", "")!!)
+        if (i == null) { call.reject("That app isn't on this phone"); return }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(i)
+        call.resolve()
+    }
+
+    // ---------------- their messages (NotifyService), from the allowed apps only ----------------
+    @PluginMethod
+    fun notificationAccess(call: PluginCall) {
+        val flat = android.provider.Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+        call.resolve(JSObject().put("granted", flat != null && flat.contains(context.packageName)))
+    }
+
+    @PluginMethod
+    fun askNotificationAccess(call: PluginCall) {
+        context.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun setMessageApps(call: PluginCall) {
+        val a = call.getArray("packages") ?: com.getcapacitor.JSArray()
+        NotifyService.setAllowed(context, (0 until a.length()).map { a.optString(it) }.toSet())
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun messages(call: PluginCall) {
+        call.resolve(JSObject().put("items", com.getcapacitor.JSArray(NotifyService.recent(context).toString())))
+    }
+
+    // ---------------- something shared to her with Android's Share button ----------------
+    @PluginMethod
+    fun getShared(call: PluginCall) {
+        val got = sharedFrom(activity.intent)
+        if (got != null) activity.intent = Intent() // taken: not handed over twice
+        call.resolve(got ?: JSObject())
+    }
+
+    override fun handleOnNewIntent(intent: Intent) {
+        super.handleOnNewIntent(intent)
+        sharedFrom(intent)?.let { notifyListeners("shared", it, true) }
+    }
+
+    private fun sharedFrom(intent: Intent?): JSObject? {
+        if (intent == null || intent.action != Intent.ACTION_SEND) return null
+        val o = JSObject()
+        intent.getStringExtra(Intent.EXTRA_TEXT)?.let { o.put("text", it) }
+        intent.getStringExtra(Intent.EXTRA_SUBJECT)?.let { o.put("subject", it) }
+        @Suppress("DEPRECATION") val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        if (uri != null) try {
+            context.contentResolver.openInputStream(uri)?.use { inp ->
+                val bytes = inp.readBytes()
+                if (bytes.size < 12_000_000) { o.put("image", Base64.encodeToString(bytes, Base64.NO_WRAP)); o.put("mime", intent.type ?: "image/jpeg") }
+            }
+        } catch (e: Exception) { o.put("error", e.message) }
+        return o
+    }
+
     @PluginMethod
     fun bubbleAllowed(call: PluginCall) {
         val r = JSObject(); r.put("allowed", Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(context)); call.resolve(r)

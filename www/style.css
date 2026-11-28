@@ -109,3 +109,7 @@ input[type=range] { padding:0; border:0; accent-color:var(--accent); }
 #home.no-buttons .stage:not(.look-3d) { flex:1 1 auto; align-items:center; }
 .tap-hint { color:var(--muted); font-size:calc(17px * var(--s)); margin:0 0 8px; text-align:center; }
 #home:not(.no-buttons) .tap-hint { display:none; }
+
+/* 0.4.0: app choices in Settings */
+.picks { max-height:300px; overflow-y:auto; margin-top:8px; border:1px solid var(--line); border-radius:12px; padding:4px 10px; }
+.check.pick { padding:8px 0; white-space:normal; border-bottom:1px solid var(--line); }
